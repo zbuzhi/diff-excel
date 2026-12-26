@@ -1,6 +1,6 @@
 [package]
 name = "diff-excel"
-version = "2.1.0"
+version = "2.2.0"
 edition = "2021"
 rust-version = "1.89"
 description = "A local-first Excel comparison workbench"
@@ -14,6 +14,7 @@ desktop = ["dep:eframe", "dep:rfd", "dep:fontdb", "dep:open"]
 
 [dependencies]
 anyhow = "1"
+memchr = "2"
 clap = { version = "4.5", features = ["derive"] }
 umya-spreadsheet = "=3.1.1"
 tempfile = "3"

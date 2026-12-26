@@ -89,6 +89,12 @@ fn main() -> Result<()> {
         output.sheet_by_name("Sheet1").unwrap().comments().len(),
         9_999
     );
-    println!("fixture={}\nload_s={:.3}\nanalyze_s={:.3}\nfull_search_s={:.3}\nexport_s={:.3}\ndifferences={}\ninputs_unchanged=true\nreport={}",root.display(),load.as_secs_f64(),result.elapsed.as_secs_f64(),search.as_secs_f64(),export.as_secs_f64(),report.total,report.excel.display());
+    println!("fixture={}", root.display());
+    println!("load_s={:.6}", load.as_secs_f64());
+    println!("analyze_s={:.6}", result.elapsed.as_secs_f64());
+    println!("full_search_s={:.6}", search.as_secs_f64());
+    println!("export_s={:.6}", export.as_secs_f64());
+    println!("differences={}", report.total);
+    println!("inputs_unchanged=true\nreport={}", report.excel.display());
     Ok(())
 }

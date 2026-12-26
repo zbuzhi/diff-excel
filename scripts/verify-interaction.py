@@ -52,6 +52,6 @@ with zipfile.ZipFile(report) as archive:
     assert set(comments) == expected
     for cell in expected:
         assert f'客户{cell[1:]}' in comments[cell]
-log = report.with_name('changes.txt').read_text()
+log = report.with_name('changes.txt').read_text(encoding='utf-8')
 assert len(re.findall(r'^\[修改\]', log, flags=re.M)) == 9999
 print('PASS: 200,000 个单元格值/类型/公式，9,999 个变化坐标、高亮、批注及日志全部核对通过')

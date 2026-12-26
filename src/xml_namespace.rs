@@ -6,7 +6,12 @@ use quick_xml::{
     name::{QName, ResolveResult},
     NsReader, Writer,
 };
-use std::{borrow::Cow, fs::File, io::Read, path::Path};
+use std::{
+    borrow::Cow,
+    fs::File,
+    io::{Read, Write},
+    path::Path,
+};
 use tempfile::NamedTempFile;
 use zip_data::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
@@ -14,42 +19,76 @@ const MAIN: &[u8] = b"http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 
 pub(crate) fn prepare(path: &Path) -> Result<Option<NamedTempFile>> {
     let mut source = ZipArchive::new(File::open(path)?)?;
-    let mut temporary = NamedTempFile::new()?;
-    let mut output = ZipWriter::new(temporary.as_file_mut());
-    let mut changed = false;
+    let mut output: Option<ZipWriter<NamedTempFile>> = None;
+    let mut buffer = vec![0; 64 * 1024];
     for index in 0..source.len() {
         let mut part = source.by_index(index)?;
         let name = part.name()?.into_owned();
-        let replacement = if name.ends_with(".xml") {
+        let compression = part.compression();
+        let candidate = name.ends_with(".xml") && needs_xml_check(&mut part, &mut buffer)?;
+        drop(part);
+
+        if candidate {
             let mut data = Vec::new();
-            part.read_to_end(&mut data)?;
-            normalize(&data).with_context(|| format!("XML 部件 {name}"))?
-        } else {
-            None
-        };
-        if let Some(data) = replacement {
-            changed = true;
-            output.start_file(
-                &name,
-                SimpleFileOptions::default().compression_method(part.compression()),
-            )?;
-            std::io::Write::write_all(&mut output, &data)?;
-        } else {
-            // Reading XML above advances the ZIP stream. Reopen before copying.
-            drop(part);
-            output.raw_copy_file(source.by_index(index)?)?;
+            source.by_index(index)?.read_to_end(&mut data)?;
+            if let Some(adapted) = normalize(&data).with_context(|| format!("XML 部件 {name}"))? {
+                // Most archives need no adaptation. Only create a copy when
+                // there is an actual replacement, then catch up earlier parts.
+                if output.is_none() {
+                    let mut writer = ZipWriter::new(NamedTempFile::new()?);
+                    for previous in 0..index {
+                        writer.raw_copy_file(source.by_index(previous)?)?;
+                    }
+                    output = Some(writer);
+                }
+                let writer = output.as_mut().unwrap();
+                writer.start_file(
+                    &name,
+                    SimpleFileOptions::default().compression_method(compression),
+                )?;
+                writer.write_all(&adapted)?;
+                continue;
+            }
+        }
+        if let Some(writer) = &mut output {
+            writer.raw_copy_file(source.by_index(index)?)?;
         }
     }
-    output.finish()?;
-    Ok(changed.then_some(temporary))
+    Ok(output.map(ZipWriter::finish).transpose()?)
+}
+
+// A workbook commonly has a default SpreadsheetML namespace and unrelated
+// prefixes (e.g. xmlns:r). That alone does not require parsing and rewriting
+// each worksheet. Scan in bounded chunks, retaining partial URIs across reads.
+// Anything other than an unambiguous default binding goes to the XML parser.
+fn needs_xml_check(input: &mut impl Read, buffer: &mut [u8]) -> Result<bool> {
+    let finder = memchr::memmem::Finder::new(MAIN);
+    let mut carry = 0;
+    loop {
+        let size = input.read(&mut buffer[carry..])?;
+        if size == 0 {
+            return Ok(false);
+        }
+        let end = carry + size;
+        for start in finder.find_iter(&buffer[..end]) {
+            let prefix = &buffer[..start];
+            let default = prefix
+                .strip_suffix(b"\"")
+                .or_else(|| prefix.strip_suffix(b"'"))
+                .and_then(|s| s.trim_ascii_end().strip_suffix(b"="))
+                .and_then(|s| s.trim_ascii_end().strip_suffix(b"xmlns"))
+                .and_then(|s| s.last())
+                .is_some_and(u8::is_ascii_whitespace);
+            if !default {
+                return Ok(true);
+            }
+        }
+        carry = end.min(MAIN.len() - 1);
+        buffer.copy_within(end - carry..end, 0);
+    }
 }
 
 fn normalize(data: &[u8]) -> Result<Option<Vec<u8>>> {
-    // This is only a fast rejection, never a text replacement. Namespace scope
-    // and actual element identity are resolved by the XML reader below.
-    if !data.windows(6).any(|s| s == b"xmlns:") || !data.windows(MAIN.len()).any(|s| s == MAIN) {
-        return Ok(None);
-    }
     let mut reader = NsReader::from_reader(data);
     let mut writer = Writer::new(Vec::with_capacity(data.len()));
     let mut stack: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
@@ -144,6 +183,23 @@ mod tests {
             }
         }
         result
+    }
+
+    #[test]
+    fn scans_default_and_nested_prefixed_bindings_across_chunk_boundaries() {
+        let uri = std::str::from_utf8(MAIN).unwrap();
+        let ordinary = format!(r#"<worksheet xmlns:r="urn:r" xmlns = '{uri}'><row/></worksheet>"#);
+        assert!(!needs_xml_check(&mut ordinary.as_bytes(), &mut [0; 256]).unwrap());
+        for padding in 0..=128 {
+            let xml = format!(
+                r#"<worksheet xmlns="{uri}">{}<a:row xmlns:a = "{uri}"/></worksheet>"#,
+                " ".repeat(padding)
+            );
+            assert!(
+                needs_xml_check(&mut xml.as_bytes(), &mut [0; 128]).unwrap(),
+                "padding {padding}"
+            );
+        }
     }
 
     #[test]

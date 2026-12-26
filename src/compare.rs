@@ -1,4 +1,5 @@
-use crate::analysis::{analyze, Analysis, Cancellation};
+use crate::alignment::RowKey;
+use crate::analysis::{analyze_with_key, Analysis, Cancellation};
 use crate::workbook::{safe_sheet_name, SheetPair, Workbook};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -10,7 +11,7 @@ use umya_spreadsheet::{Cell, Comment, SheetStateValues, Worksheet};
 
 pub const PREVIEW_LIMIT: usize = 5_000;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Options {
     pub output: PathBuf,
     pub keep_format: bool,
@@ -49,6 +50,52 @@ pub struct Difference {
     pub reason: String,
     pub old_type: String,
     pub new_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alignment: Option<CellAlignment>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CellAlignment {
+    pub key: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub column: String,
+    pub old_cell: Option<String>,
+    pub new_cell: Option<String>,
+}
+
+impl Difference {
+    /// The table and log show both coordinates if a row changed position.
+    pub fn location(&self) -> std::borrow::Cow<'_, str> {
+        if let Some(a) = &self.alignment {
+            if a.old_cell != a.new_cell {
+                return format!(
+                    "{} → {}",
+                    a.old_cell.as_deref().unwrap_or("—"),
+                    a.new_cell.as_deref().unwrap_or("—")
+                )
+                .into();
+            }
+        }
+        (&self.cell).into()
+    }
+
+    pub(crate) fn search_fields(&self) -> impl Iterator<Item = &str> {
+        [
+            self.sheet.as_str(),
+            self.cell.as_str(),
+            self.old.as_str(),
+            self.new.as_str(),
+            self.reason.as_str(),
+        ]
+        .into_iter()
+        .chain(self.alignment.iter().flat_map(|a| {
+            [
+                a.key.as_str(),
+                a.column.as_str(),
+                a.old_cell.as_deref().unwrap_or(""),
+            ]
+        }))
+    }
 }
 
 #[derive(Debug)]
@@ -70,17 +117,6 @@ pub fn parse_color(color: &str) -> Result<String> {
         bail!("高亮颜色需为 #RRGGBB，例如 #FFF0BD");
     }
     Ok(format!("FF{}", color.to_ascii_uppercase()))
-}
-
-pub(crate) fn content(cell: Option<&Cell>) -> (String, String, String) {
-    match cell {
-        Some(c) if !c.value().is_empty() || !c.formula().is_empty() => (
-            c.data_type().to_owned(),
-            c.value().into_owned(),
-            c.formula().to_owned(),
-        ),
-        _ => Default::default(),
-    }
 }
 
 pub(crate) fn display(cell: Option<&Cell>) -> String {
@@ -112,12 +148,23 @@ pub fn compare(
     new: &Workbook,
     pairs: &[SheetPair],
     options: &Options,
+    progress: impl FnMut(String),
+) -> Result<Report> {
+    compare_with_key(old, new, pairs, None, options, progress)
+}
+
+pub fn compare_with_key(
+    old: &Workbook,
+    new: &Workbook,
+    pairs: &[SheetPair],
+    key: Option<&RowKey>,
+    options: &Options,
     mut progress: impl FnMut(String),
 ) -> Result<Report> {
     let started = Instant::now();
     parse_color(&options.color)?;
     let cancel = Cancellation::default();
-    let analysis = analyze(old, new, pairs, &cancel, &mut progress)?;
+    let analysis = analyze_with_key(old, new, pairs, key, &cancel, &mut progress)?;
     let mut report = export(old, new, &analysis, options, &cancel, progress)?;
     report.elapsed = started.elapsed();
     Ok(report)
@@ -150,10 +197,21 @@ pub fn export(
         old.path.display(),
         new.path.display()
     )?;
-    writeln!(
-        writer,
-        "说明：按坐标比较值、类型和公式；不检测行移动或纯样式差异。"
-    )?;
+    if let Some(key) = &analysis.key {
+        writeln!(
+            writer,
+            "按主键 {} 对齐 · {} · 前 {} 行按坐标比较。仅行号变化不计入差异。",
+            key.columns(),
+            key.sheet().unwrap_or("全部双侧配对工作表"),
+            key.header_rows()
+        )?;
+        writeln!(
+            writer,
+            "位置显示旧坐标 → 新坐标。整行删除另存到已删行工作表，其他工作表按坐标比较。"
+        )?;
+    } else {
+        writeln!(writer, "按坐标比较值、类型和公式，忽略纯样式变化。")?;
+    }
     let mut output = if options.keep_format && !new.empty {
         new.book.clone()
     } else {
@@ -164,10 +222,13 @@ pub fn export(
         for source in new.book.sheet_collection() {
             let target = plain.new_sheet(source.name())?;
             target.set_defined_names(source.defined_names().to_vec());
-            for cell in source.cells() {
-                let coordinate = cell.coordinate().get_coordinate();
+            for (i, cell) in source.collection_to_hashmap().values().enumerate() {
+                if i % 4096 == 0 {
+                    cancel.check()?;
+                }
+                let c = cell.coordinate();
                 target
-                    .cell_mut(coordinate.as_str())
+                    .cell_mut((c.col_num(), c.row_num()))
                     .set_cell_value(cell.cell_value().clone());
             }
         }
@@ -201,25 +262,23 @@ pub fn export(
             pair.label()
         ));
         let old_sheet = sheet(old, &pair.old)?;
-        let output_name = if pair.new.is_some() {
-            pair.new.clone().unwrap()
+        let output_name = if let Some(name) = &pair.new {
+            name.clone()
         } else {
-            let base = pair.new.as_deref().or(pair.old.as_deref()).unwrap();
-            let base = if pair.new.is_none() {
-                format!("{base}（已删除）")
-            } else {
-                base.to_owned()
-            };
+            let base = format!("{}（已删除）", pair.old.as_deref().unwrap());
             let name = safe_sheet_name(&base, &mut used);
             let target = output.new_sheet(&name)?;
             if options.keep_format {
                 let source = old_sheet.unwrap();
                 // Copy presentation only. Cloning an old worksheet wholesale
                 // could duplicate table names and old workbook-scoped objects.
-                for cell in source.cells() {
-                    let coordinate = cell.coordinate().get_coordinate();
+                for (i, cell) in source.collection_to_hashmap().values().enumerate() {
+                    if i % 4096 == 0 {
+                        cancel.check()?;
+                    }
+                    let c = cell.coordinate();
                     target
-                        .cell_mut(coordinate.as_str())
+                        .cell_mut((c.col_num(), c.row_num()))
                         .set_style(cell.style().clone());
                 }
                 *target.column_dimensions_mut() = source.column_dimensions().to_vec();
@@ -232,7 +291,15 @@ pub fn export(
             name
         };
         writeln!(writer, "\n=== {} | 输出：{} ===", pair.label(), output_name)?;
-        let target = output.sheet_by_name_mut(&output_name).unwrap();
+        if let Some(rows) = &analysis.sheets[index].rows {
+            writeln!(
+                writer,
+                "匹配 {} 行，其中 {} 行位置变化，新增 {} 行，删除 {} 行",
+                rows.matched, rows.moved, rows.added, rows.removed
+            )?;
+        }
+        let mut removed_rows = Vec::new();
+        let target = output.sheet_by_name_mut(&output_name)?;
         let mut comment_indices: HashMap<String, usize> = target
             .comments()
             .iter()
@@ -247,29 +314,39 @@ pub fn export(
                 record(&mut report, &mut writer, diff)?;
                 continue;
             }
-            let cell = diff.cell.clone();
-            let before = old_sheet.and_then(|s| s.cell(cell.as_str()));
-            let old_text = &diff.old;
-            let new_text = &diff.new;
-            let kind = &diff.kind;
-            // The destination already contains new values/formulas. Deleted cells are
-            // blank and highlighted; their old contents remain available in notes/log.
-            if diff.kind == Kind::Removed {
-                target
-                    .cell_mut(cell.as_str())
-                    .set_cell_value(Default::default());
+            if diff
+                .alignment
+                .as_ref()
+                .is_some_and(|a| a.new_cell.is_none())
+            {
+                // A different record may now occupy the old address. Never
+                // highlight or clear that address in the new worksheet.
+                let original = old_sheet
+                    .and_then(|s| s.cell(diff.cell.as_str()))
+                    .context("找不到已删除行的原始单元格")?;
+                let row = original.coordinate().row_num();
+                if removed_rows.last() != Some(&row) {
+                    removed_rows.push(row);
+                }
+                record(&mut report, &mut writer, diff)?;
+                continue;
             }
+            let cell = &diff.cell;
+            // The new workbook already contains the right value (including
+            // blanks). Only add the highlight and optional note.
             target
                 .style_mut(cell.as_str())
                 .set_background_color_solid(&color);
-            if options.comments && before.is_some() {
-                let existing = comment_indices.get(&cell).copied();
-                let note = format!(
-                    "Diff Excel · {}\n旧内容：{}\n新内容：{}",
-                    kind.label(),
-                    old_text,
-                    new_text
-                );
+            if options.comments && diff.kind != Kind::Added {
+                let existing = comment_indices.get(cell).copied();
+                let mut note = format!("Diff Excel · {} · {}", diff.kind.label(), diff.reason);
+                if let Some(a) = &diff.alignment {
+                    note.push_str(&format!("\n主键：{}\n位置：{}", a.key, diff.location()));
+                    if !a.column.is_empty() {
+                        note.push_str(&format!("\n字段：{}", a.column));
+                    }
+                }
+                note.push_str(&format!("\n旧内容：{}\n新内容：{}", diff.old, diff.new));
                 if let Some(index) = existing {
                     let comment = &mut target.comments_mut()[index];
                     let text = comment.text();
@@ -291,6 +368,27 @@ pub fn export(
                 }
             }
             record(&mut report, &mut writer, diff)?;
+        }
+        if !removed_rows.is_empty() {
+            let source = old_sheet.context("找不到已删除行的原始工作表")?;
+            let name = safe_sheet_name(&format!("已删行-{}", source.name()), &mut used);
+            let target = output.new_sheet(&name)?;
+            let headers = analysis.key.as_ref().unwrap().header_rows();
+            write_removed_rows(
+                source,
+                target,
+                &removed_rows,
+                headers,
+                options.keep_format,
+                &color,
+                cancel,
+            )?;
+            writeln!(
+                writer,
+                "已删除的 {} 行保存在「{}」中，旧公式以文本保留。",
+                removed_rows.len(),
+                name
+            )?;
         }
     }
     cancel.check()?;
@@ -330,6 +428,68 @@ pub fn export(
     Ok(report)
 }
 
+// Compact the deleted records below the original headers. A formula moved to
+// another worksheet must be text: recalculating it there could give a new value.
+fn write_removed_rows(
+    source: &Worksheet,
+    target: &mut Worksheet,
+    rows: &[u32],
+    headers: u32,
+    keep_format: bool,
+    color: &str,
+    cancel: &Cancellation,
+) -> Result<()> {
+    if keep_format {
+        *target.column_dimensions_mut() = source.column_dimensions().to_vec();
+    }
+    let mut last_col = 0;
+    for (i, cell) in source.collection_to_hashmap().values().enumerate() {
+        if i % 4096 == 0 {
+            cancel.check()?;
+        }
+        let coord = cell.coordinate();
+        let row = coord.row_num();
+        let dest = if row <= headers {
+            row
+        } else if let Ok(index) = rows.binary_search(&row) {
+            headers + 1 + index as u32
+        } else {
+            continue;
+        };
+        if !crate::alignment::has_content(cell) {
+            continue;
+        }
+        let col = coord.col_num();
+        last_col = last_col.max(col);
+        let out = target.cell_mut((col, dest));
+        if cell.formula().is_empty() {
+            out.set_cell_value(cell.cell_value().clone());
+        } else {
+            out.set_value_string(display(Some(cell)));
+        }
+        if keep_format {
+            out.set_style(cell.style().clone());
+        }
+        if row > headers {
+            out.style_mut().set_background_color_solid(color);
+        }
+    }
+    if headers > 0 && last_col < 16_384 {
+        target
+            .cell_mut((last_col + 1, headers))
+            .set_value_string("旧表行号");
+        for (i, &row) in rows.iter().enumerate() {
+            if i % 4096 == 0 {
+                cancel.check()?;
+            }
+            target
+                .cell_mut((last_col + 1, headers + 1 + i as u32))
+                .set_value_number(row);
+        }
+    }
+    Ok(())
+}
+
 fn record(report: &mut Report, writer: &mut impl Write, diff: Difference) -> Result<()> {
     report.total += 1;
     match diff.kind {
@@ -338,15 +498,27 @@ fn record(report: &mut Report, writer: &mut impl Write, diff: Difference) -> Res
         Kind::Modified => report.modified += 1,
     }
     // Debug string escaping keeps tabs/newlines in cells from corrupting the log.
-    writeln!(
+    write!(
         writer,
         "[{}] {} {} | {:?} → {:?}",
         diff.kind.label(),
         diff.sheet,
-        diff.cell,
+        diff.location(),
         diff.old,
         diff.new
     )?;
+    if let Some(a) = &diff.alignment {
+        write!(writer, " | 主键 {:?}", a.key)?;
+        if !a.column.is_empty() {
+            write!(writer, " | 字段 {:?}", a.column)?;
+        }
+    }
+    if diff.reason == "类型变化" {
+        write!(writer, " | 类型变化 {} → {}", diff.old_type, diff.new_type)?;
+    } else if diff.reason != "内容变化" {
+        write!(writer, " | {}", diff.reason)?;
+    }
+    writeln!(writer)?;
     if report.preview.len() < PREVIEW_LIMIT {
         report.preview.push(diff);
     }

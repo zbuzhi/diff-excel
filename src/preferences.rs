@@ -3,6 +3,14 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Appearance {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
@@ -11,6 +19,8 @@ pub struct Preferences {
     pub keep_format: bool,
     pub comments: bool,
     pub recent: Vec<PathBuf>,
+    pub last_pair: Option<[PathBuf; 2]>,
+    pub appearance: Appearance,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -20,6 +30,8 @@ impl Default for Preferences {
             keep_format: true,
             comments: true,
             recent: Vec::new(),
+            last_pair: None,
+            appearance: Appearance::System,
         }
     }
 }
@@ -39,6 +51,10 @@ impl Preferences {
         self.recent.retain(|p| p != path);
         self.recent.insert(0, path.to_owned());
         self.recent.truncate(8);
+    }
+    pub fn clear_history(&mut self) {
+        self.recent.clear();
+        self.last_pair = None;
     }
     pub fn save(&self, path: &Path) -> Result<()> {
         let parent = path.parent().unwrap();

@@ -6,8 +6,9 @@
 use anyhow::{bail, Result};
 use clap::Parser;
 use diff_excel::{
+    alignment::RowKey,
     cli::{default_output, Args},
-    compare::{compare, Options},
+    compare::{compare_with_key, Options},
     workbook::{match_all, Workbook},
 };
 
@@ -37,13 +38,25 @@ fn run() -> Result<()> {
         bail!("需要同时提供旧文件和新文件");
     }
     if args.headless {
+        let key = args
+            .key
+            .as_deref()
+            .map(|columns| {
+                RowKey::parse(
+                    columns,
+                    args.header_rows.unwrap_or(1),
+                    args.key_sheet.clone(),
+                )
+            })
+            .transpose()?;
         let old = Workbook::load(args.old.as_ref().unwrap())?;
         let new = Workbook::load(args.new.as_ref().unwrap())?;
         let pairs = match_all(&old.sheets(), &new.sheets());
-        let report = compare(
+        let report = compare_with_key(
             &old,
             &new,
             &pairs,
+            key.as_ref(),
             &Options {
                 output: args.output.unwrap_or_else(default_output),
                 keep_format: !args.no_format,

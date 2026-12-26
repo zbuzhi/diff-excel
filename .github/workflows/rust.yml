@@ -72,7 +72,17 @@ jobs:
           Copy-Item target/${{ matrix.target }}/release/diff-excel.exe dist/diff-excel-cli.exe
           Copy-Item README.md dist/README.md
           Copy-Item LICENSE dist/LICENSE
-          Compress-Archive -Path dist/*.exe,dist/README.md,dist/LICENSE -DestinationPath dist/DiffExcel-windows-x64.zip
+          New-Item -ItemType Directory -Force dist/assets
+          Copy-Item assets/icon-256.png dist/assets/
+          New-Item -ItemType Directory -Force dist/docs/screenshots
+          Copy-Item docs/ALIGNMENT.md dist/docs/
+          foreach ($screen in "welcome", "alignment", "row-preview", "dark") {
+            Copy-Item "docs/screenshots/$screen.png" dist/docs/screenshots/
+          }
+          Compress-Archive -Path dist/*.exe,dist/README.md,dist/LICENSE,dist/docs,dist/assets -DestinationPath dist/DiffExcel-windows-x64.zip
+      - name: Verify the Windows CLI and package the example
+        if: runner.os == 'Windows'
+        run: python scripts/package-demo.py dist/diff-excel-cli.exe
       - uses: actions/upload-artifact@v4
         with:
           name: DiffExcel-${{ matrix.name }}
@@ -98,10 +108,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          version=$(awk -F '"' '/^version = / {print $2; exit}' Cargo.toml)
+          test "$GITHUB_REF_NAME" = "v$version"
           cd release-assets
           test -s DiffExcel-macos-apple-silicon.dmg
           test -s DiffExcel-macos-intel.dmg
-          test -s DiffExcel-windows-x64.zip
+          unzip -tq DiffExcel-windows-x64.zip
+          unzip -tq DiffExcel-demo.zip
           sha256sum *.dmg *.zip > SHA256SUMS.txt
       - name: Publish release
         env:

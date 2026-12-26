@@ -1060,12 +1060,13 @@ dependencies = [
 
 [[package]]
 name = "diff-excel"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "clap",
  "eframe",
  "fontdb",
+ "memchr",
  "open",
  "quick-xml 0.41.0",
  "rfd",

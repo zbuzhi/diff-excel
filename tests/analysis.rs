@@ -1,7 +1,7 @@
 use diff_excel::{
     analysis::{analyze, changed_parts, Cancellation, Query},
     compare::{self, Options},
-    preferences::Preferences,
+    preferences::{Appearance, Preferences},
     workbook::{match_all, Workbook},
 };
 use std::path::Path;
@@ -145,6 +145,34 @@ fn preferences_recover_from_invalid_data_and_preserve_recent_order() {
     std::fs::write(&path, r##"{"color":"bad"}"##).unwrap();
     assert_eq!(Preferences::load(&path).color, "#FFF0BD");
 }
+
+#[test]
+fn history_can_be_cleared_without_resetting_appearance_or_export_preferences() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("prefs.json");
+    std::fs::write(
+        &path,
+        r##"{"color":"#874BAC","comments":false,"recent":["原稿.xlsx"]}"##,
+    )
+    .unwrap();
+    let mut p = Preferences::load(&path);
+    assert_eq!(p.appearance, Appearance::System);
+    assert!(p.last_pair.is_none());
+    p.appearance = Appearance::Dark;
+    let pair = [p.recent[0].clone(), "终稿.xlsx".into()];
+    p.remember(&pair[1]);
+    p.last_pair = Some(pair.clone());
+    p.save(&path).unwrap();
+    let mut saved = Preferences::load(&path);
+    assert_eq!(saved.last_pair, Some(pair));
+    saved.clear_history();
+    saved.save(&path).unwrap();
+    let cleared = Preferences::load(&path);
+    assert!(cleared.recent.is_empty() && cleared.last_pair.is_none());
+    assert_eq!(cleared.appearance, Appearance::Dark);
+    assert!(!cleared.comments);
+    assert_eq!(cleared.color, "#874BAC");
+}
 #[test]
 fn changed_ranges_support_unicode_insert_delete_and_equal_content() {
     assert_eq!(
@@ -155,6 +183,50 @@ fn changed_ranges_support_unicode_insert_delete_and_equal_content() {
     assert_eq!(changed_parts("甲乙", "甲新增乙"), ("甲", "", "乙"));
     assert_eq!(changed_parts("same", "same"), ("same", "", ""));
     assert_eq!(changed_parts("", "x"), ("", "", ""));
+}
+
+#[test]
+fn long_unicode_cells_are_searchable_past_the_io_buffer_without_crossing_fields() {
+    let mut old = Workbook {
+        path: "old.xlsx".into(),
+        book: umya_spreadsheet::new_file(),
+        empty: false,
+    };
+    let mut new = old.clone();
+    let value = format!("{}搜索末尾\n\"ABC\"\t😀", "甲".repeat(30_000));
+    old.book
+        .sheet_mut(0)
+        .unwrap()
+        .cell_mut("A1")
+        .set_value_string("旧词");
+    new.book
+        .sheet_mut(0)
+        .unwrap()
+        .cell_mut("A1")
+        .set_value_string(&value);
+    let cancel = Cancellation::default();
+    let analysis = analyze(
+        &old,
+        &new,
+        &match_all(&old.sheets(), &new.sheets()),
+        &cancel,
+        |_| {},
+    )
+    .unwrap();
+    let find = |text: &str| {
+        analysis.query(
+            &Query {
+                text: text.into(),
+                ..Default::default()
+            },
+            &cancel,
+        )
+    };
+    assert_eq!(find("旧词甲").unwrap().total, 0);
+    let keyword = "甲搜索末尾\n\"abc\"\t😀";
+    assert_eq!(find(keyword).unwrap().rows[0].new, value);
+    cancel.cancel();
+    assert!(find(keyword).is_err());
 }
 
 #[test]

@@ -45,6 +45,7 @@ fn sheet_names_are_valid_unique_and_utf16_bounded() {
         "'bad:/[]*?\\'",
         "",
         "非常长的工作表名称非常长的工作表名称非常长的工作表名称😀😀😀",
+        "123456789012345678901234567890'尾",
     ] {
         let name = safe_sheet_name(base, &mut used);
         assert!(name.encode_utf16().count() <= 31);
@@ -53,7 +54,7 @@ fn sheet_names_are_valid_unique_and_utf16_bounded() {
         assert!(!name.starts_with('\''));
         assert!(!name.ends_with('\''));
     }
-    assert_eq!(used.len(), 5);
+    assert_eq!(used.len(), 6);
 }
 
 #[test]

@@ -37,7 +37,13 @@ PLIST
 # Developer ID signing/notarization for a trusted public distribution.
 codesign --force --deep --sign - "$bundle"
 codesign --verify --deep --strict "$bundle"
-cp README.md "dist/macos-$arch/README.md"
-cp LICENSE "dist/macos-$arch/LICENSE"
+guide="dist/macos-$arch/使用说明"
+mkdir -p "$guide/docs/screenshots" "$guide/assets"
+cp README.md LICENSE "$guide/"
+cp assets/icon-256.png "$guide/assets/"
+cp docs/ALIGNMENT.md "$guide/docs/"
+for screen in welcome alignment row-preview dark; do
+  cp "docs/screenshots/$screen.png" "$guide/docs/screenshots/"
+done
 ln -sfn /Applications "dist/macos-$arch/Applications"
 hdiutil create -volname "Diff Excel" -srcfolder "dist/macos-$arch" -ov -format UDZO "dist/DiffExcel-macos-$arch.dmg"

@@ -145,6 +145,8 @@ pub fn safe_sheet_name(base: &str, used: &mut HashSet<String>) -> String {
             }
             name.push(c);
         }
+        // Truncation itself can leave an internal apostrophe at the end.
+        name.truncate(name.trim_end_matches('\'').len());
         name.push_str(&suffix);
         if used.insert(name.to_lowercase()) {
             return name;

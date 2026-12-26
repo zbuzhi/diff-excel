@@ -1,0 +1,57 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="tile" x1="0.1" y1="0" x2="0.75" y2="1">
+      <stop stop-color="#FFFFFF"/><stop offset="0.44" stop-color="#FAFCFF"/><stop offset="1" stop-color="#DFE7F6"/>
+    </linearGradient>
+    <linearGradient id="mint" x1="0.04" y1="0" x2="0.46" y2="1">
+      <stop stop-color="#37DBB4"/><stop offset="0.5" stop-color="#0FB98B"/><stop offset="1" stop-color="#008873"/>
+    </linearGradient>
+    <linearGradient id="blue" x1="0.08" y1="0" x2="0.68" y2="1">
+      <stop stop-color="#49ACFF"/><stop offset="0.43" stop-color="#1280FA"/><stop offset="1" stop-color="#0051D6"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0.05" y1="0" x2="0.4" y2="1">
+      <stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0.05"/>
+    </linearGradient>
+    <path id="base" d="M389 100H635C739 100 797 109 849 156C904 205 924 271 924 389V635C924 753 904 819 849 868C797 915 739 924 635 924H389C285 924 227 915 175 868C120 819 100 753 100 635V389C100 271 120 205 175 156C227 109 285 100 389 100Z"/>
+    <rect id="rear" x="195" y="195" width="445" height="445" rx="105"/>
+    <rect id="front" x="358" y="358" width="468" height="468" rx="110"/>
+  </defs>
+  <g fill="#24386A" stroke="#24386A" opacity=".8">
+    <use href="#base" y="18" stroke-width="45" opacity=".019"/>
+    <use href="#base" y="18" stroke-width="32" opacity=".029"/>
+    <use href="#base" y="18" stroke-width="20" opacity=".038"/>
+    <use href="#base" y="15" stroke-width="10" opacity=".062"/>
+    <use href="#base" y="11" opacity=".08"/>
+  </g>
+  <use href="#base" fill="url(#tile)" stroke="#D6E0F0" stroke-width="3"/>
+  <use href="#base" fill="none" stroke="url(#glass)" stroke-width="10" transform="translate(6 6) scale(.9883)"/>
+  <g fill="#00786E" stroke="#00786E">
+    <use href="#rear" stroke-width="40" y="18" opacity=".03"/>
+    <use href="#rear" stroke-width="25" y="17" opacity=".04"/>
+    <use href="#rear" stroke-width="12" y="14" opacity=".06"/>
+    <use href="#rear" y="12" opacity=".18"/>
+  </g>
+  <use href="#rear" fill="url(#mint)" stroke="#00977B" stroke-width="3"/>
+  <rect x="201" y="201" width="433" height="433" rx="99" fill="none" stroke="url(#glass)" stroke-width="6" opacity=".46"/>
+  <g fill="#F8FFFC" opacity=".94">
+    <rect x="261" y="265" width="78" height="66" rx="16"/>
+    <rect x="366" y="265" width="78" height="66" rx="16"/>
+    <rect x="471" y="265" width="78" height="66" rx="16"/>
+    <rect x="261" y="358" width="78" height="66" rx="16"/>
+    <rect x="261" y="451" width="78" height="66" rx="16"/>
+  </g>
+  <g fill="#062B6E" stroke="#062B6E">
+    <use href="#front" stroke-width="58" y="13" opacity=".028"/>
+    <use href="#front" stroke-width="42" y="13" opacity=".046"/>
+    <use href="#front" stroke-width="32" y="13" opacity=".064"/>
+    <use href="#front" stroke-width="24" y="11" opacity=".115"/>
+    <use href="#front" stroke-width="20" y="7" opacity=".13"/>
+  </g>
+  <use href="#front" fill="url(#blue)" stroke="#F9FDFF" stroke-width="18"/>
+  <rect x="370" y="370" width="444" height="444" rx="98" fill="none" stroke="url(#glass)" stroke-width="5" opacity=".6"/>
+  <g stroke="white" stroke-width="28" fill="none">
+    <rect x="442" y="458" width="300" height="268" rx="47"/>
+    <path d="M442 548 H742 M442 637 H742 M552 548 V726"/>
+  </g>
+  <path fill="#74FCD4" d="M566 562h162v61H566Z"/>
+</svg>
